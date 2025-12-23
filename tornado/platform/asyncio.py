@@ -74,7 +74,7 @@ class BaseAsyncIOLoop(IOLoop):
         fd, fileobj = self.split_fd(fd)
         if fd in self.handlers:
             raise ValueError("fd %s added twice" % fd)
-        self.handlers[fd] = (fileobj, stack_context.wrap(handler))
+        self.handlers[fd] = (fileobj, handler)
         if events & IOLoop.READ:
             self.asyncio_loop.add_reader(
                 fd, self._handle_events, fd, IOLoop.READ)
@@ -142,16 +142,27 @@ class BaseAsyncIOLoop(IOLoop):
         # convert from absolute to relative.
         return self.asyncio_loop.call_later(
             max(0, when - self.time()), self._run_callback,
-            functools.partial(stack_context.wrap(callback), *args, **kwargs))
+            functools.partial(callback, *args, **kwargs))
 
     def remove_timeout(self, timeout):
         timeout.cancel()
 
     def add_callback(self, callback, *args, **kwargs):
         try:
-            self.asyncio_loop.call_soon_threadsafe(
-                self._run_callback,
-                functools.partial(stack_context.wrap(callback), *args, **kwargs))
+            # Optimize: use call_soon instead of call_soon_threadsafe when
+            # we're already running in the event loop thread. This reduces
+            # overhead and self-pipe pressure by avoiding unnecessary
+            # cross-thread signaling.
+            try:
+                if asyncio.get_event_loop() is self.asyncio_loop:
+                    call_soon = self.asyncio_loop.call_soon
+                else:
+                    call_soon = self.asyncio_loop.call_soon_threadsafe
+            except RuntimeError:
+                # No event loop in current thread, must use threadsafe variant
+                call_soon = self.asyncio_loop.call_soon_threadsafe
+
+            call_soon(self._run_callback, functools.partial(callback, *args, **kwargs))
         except RuntimeError:
             # "Event loop is closed". Swallow the exception for
             # consistency with PollIOLoop (and logical consistency
