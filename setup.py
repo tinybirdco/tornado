@@ -137,12 +137,17 @@ if setuptools is not None:
     python_requires = '>= 2.7, !=3.0.*, !=3.1.*, !=3.2.*, != 3.3.*'
     kwargs['python_requires'] = python_requires
 
-# Verify that the SSL module has all the modern upgrades. Check for several
-# names individually since they were introduced at different versions,
-# although they should all be present by Python 3.4 or 2.7.9.
+# Verify that the SSL module has all the modern upgrades. Python 3.12 removed
+# ssl.match_hostname(), but the underlying helpers Tornado needs are still
+# available in the ssl module.
+has_hostname_verifier = (
+    hasattr(ssl, 'match_hostname') or
+    (hasattr(ssl, '_dnsname_match') and hasattr(ssl, '_ipaddress_match') and
+     hasattr(ssl, '_inet_paton'))
+)
 if (not hasattr(ssl, 'SSLContext') or
         not hasattr(ssl, 'create_default_context') or
-        not hasattr(ssl, 'match_hostname')):
+        not has_hostname_verifier):
     raise ImportError("Tornado requires an up-to-date SSL module. This means "
                       "Python 2.7.9+ or 3.4+ (although some distributions have "
                       "backported the necessary changes to older versions).")

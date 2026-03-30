@@ -2,7 +2,7 @@ from __future__ import absolute_import, division, print_function
 from tornado.concurrent import Future
 from tornado import gen
 from tornado import netutil
-from tornado.iostream import IOStream, SSLIOStream, PipeIOStream, StreamClosedError, _StreamBuffer
+from tornado.iostream import IOStream, SSLIOStream, PipeIOStream, StreamClosedError, _StreamBuffer, _match_hostname
 from tornado.httputil import HTTPHeaders
 from tornado.locks import Condition, Event
 from tornado.log import gen_log, app_log
@@ -1208,7 +1208,6 @@ class TestIOStreamStartTLS(AsyncTestCase):
             # The server fails to connect, but the exact error is unspecified.
             yield server_future
 
-
 class WaitForHandshakeTest(AsyncTestCase):
     @gen.coroutine
     def connect_to_server(self, server_cls):
@@ -1452,3 +1451,11 @@ class TestStreamBuffer(unittest.TestCase):
         buf.advance(2)
         self.assertEqual(len(buf._buffers), 0)
         self.assertEqual(len(buf), 0)
+
+
+class MatchHostnameTest(unittest.TestCase):
+    def test_match_hostname_fallback(self):
+        cert = {'subjectAltName': [('DNS', 'localhost')]}
+        self.assertIsNone(_match_hostname(cert, 'localhost'))
+        with self.assertRaises(ssl.CertificateError):
+            _match_hostname(cert, '127.0.0.1')

@@ -53,6 +53,49 @@ except ImportError:
     # ssl is not available on Google App Engine
     ssl = None
 
+if ssl is not None:
+    def _fallback_match_hostname(cert, hostname):
+        if not cert:
+            raise ValueError("empty or no certificate, match_hostname needs a "
+                             "SSL socket or SSL context with either "
+                             "CERT_OPTIONAL or CERT_REQUIRED")
+        try:
+            host_ip = ssl._inet_paton(hostname)
+        except ValueError:
+            host_ip = None
+        dnsnames = []
+        san = cert.get('subjectAltName', ())
+        for key, value in san:
+            if key == 'DNS':
+                if host_ip is None and ssl._dnsname_match(value, hostname):
+                    return
+                dnsnames.append(value)
+            elif key == 'IP Address':
+                if host_ip is not None and ssl._ipaddress_match(value, host_ip):
+                    return
+                dnsnames.append(value)
+        if not dnsnames:
+            for sub in cert.get('subject', ()):
+                for key, value in sub:
+                    if key == 'commonName':
+                        if ssl._dnsname_match(value, hostname):
+                            return
+                        dnsnames.append(value)
+        if len(dnsnames) > 1:
+            raise ssl.CertificateError(
+                "hostname %r doesn't match either of %s" %
+                (hostname, ', '.join(map(repr, dnsnames))))
+        elif len(dnsnames) == 1:
+            raise ssl.CertificateError(
+                "hostname %r doesn't match %r" %
+                (hostname, dnsnames[0]))
+        else:
+            raise ssl.CertificateError(
+                "no appropriate commonName or subjectAltName fields were found")
+
+
+    _match_hostname = getattr(ssl, 'match_hostname', _fallback_match_hostname)
+
 # These errnos indicate that a non-blocking operation must be retried
 # at a later time.  On most platforms they're the same value, but on
 # some they differ.
@@ -1569,7 +1612,7 @@ class SSLIOStream(IOStream):
             gen_log.warning("No SSL certificate given")
             return False
         try:
-            ssl.match_hostname(peercert, self._server_hostname)
+            _match_hostname(peercert, self._server_hostname)
         except ssl.CertificateError as e:
             gen_log.warning("Invalid SSL certificate: %s" % e)
             return False
